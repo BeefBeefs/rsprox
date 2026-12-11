@@ -16,15 +16,16 @@ See [RuneScape 3](#runescape-3-experimental) for its features and limitations.
 A technical breakdown of the original OSRS implementation can be found in
 [issues/RSProx](https://github.com/blurite/rsprox/issues/1).
 
-## Installer
+## Download
 
-> [!TIP]
-> Use the installer for better compatibility and ease of use.
+Download this fork's build, which includes the Recording Privacy settings, from
+[this fork's releases](https://github.com/BeefBeefs/rsprox/releases/latest). Unzip
+it and run `RSProx.bat` on Windows or `./rsprox.sh` on Linux and macOS. It needs
+Java 11 or newer and doesn't update itself; download a newer release to update.
 
-The installer for RSProx can be found [under releases](https://github.com/blurite/rsprox/releases).
-
-The installer comes with a bundled JDK which it utilizes. The launcher auto-updates
-RSProx whenever a new version is published.
+The upstream installer, from [blurite/rsprox releases](https://github.com/blurite/rsprox/releases),
+bundles a JDK and auto-updates, but it always downloads upstream's build, so it
+does not include this fork's privacy settings.
 
 ## Guide
 

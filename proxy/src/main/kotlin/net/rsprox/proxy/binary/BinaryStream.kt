@@ -29,13 +29,18 @@ public class BinaryStream(
     }
 
     @Synchronized
+    /**
+     * Appends [packet] with the time since the previous one. With [holdTime], it is stamped with the
+     * previous packet's time instead, so its own timing is not recorded.
+     */
     public fun append(
         direction: StreamDirection,
         packet: ByteBuf,
+        holdTime: Boolean = false,
     ) {
         val directionOpcode = if (direction == StreamDirection.SERVER_TO_CLIENT) 1 else 0
         val previousPacketNanoTime = this.nanoTime
-        val currentPacketNanoTime = System.nanoTime()
+        val currentPacketNanoTime = if (holdTime) previousPacketNanoTime else System.nanoTime()
         this.nanoTime = currentPacketNanoTime
         val nanoDelta = max(0, currentPacketNanoTime - previousPacketNanoTime)
         val millisecondDelta = nanoDelta / NANOSECONDS_IN_MILLISECOND

@@ -33,11 +33,13 @@ import net.rsprox.proxy.client.ClientRelayHandler
 import net.rsprox.proxy.config.LATEST_SUPPORTED_PLUGIN
 import net.rsprox.proxy.connection.ProxyConnectionContainer
 import net.rsprox.proxy.plugin.DecoderLoader
+import net.rsprox.proxy.recording.privacy.activeOrDefaults
 import net.rsprox.proxy.server.prot.LoginServerProt
 import net.rsprox.proxy.target.ProxyTarget
 import net.rsprox.proxy.util.UserUid
 import net.rsprox.shared.StreamDirection
 import net.rsprox.shared.filters.PropertyFilterSetStore
+import net.rsprox.shared.settings.Setting
 import net.rsprox.shared.settings.SettingSetStore
 
 public class ServerGameLoginDecoder(
@@ -335,7 +337,9 @@ public class ServerGameLoginDecoder(
             val userUid = UserUid(userId, userHash)
             val builder = ctx.channel().getBinaryHeaderBuilder()
             builder.localPlayerIndex(localPlayerIndex)
-            builder.accountHash(userUid.hash)
+            // An empty hash leaves the account out of the recording's header and file name.
+            val hideAccount = settings.activeOrDefaults()[Setting.PRIVACY_ACCOUNT_IDENTITY]
+            builder.accountHash(if (hideAccount) ByteArray(0) else userUid.hash)
             val timestamp = System.currentTimeMillis()
             builder.timestamp(timestamp)
             val nanoTimestamp = System.nanoTime()

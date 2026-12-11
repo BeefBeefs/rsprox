@@ -8,12 +8,16 @@ import net.rsprox.proxy.binary.BinaryBlob
 import net.rsprox.proxy.binary.BinaryHeader
 import net.rsprox.proxy.binary.BinaryStream
 import net.rsprox.proxy.filters.DefaultPropertyFilterSetStore
-import net.rsprox.proxy.settings.DefaultSettingSetStore
 import net.rsprox.proxy.target.ProxyTargetConfig
 import net.rsprox.proxy.util.NopSessionMonitor
 import net.rsprox.proxy.worlds.World
 import net.rsprox.shared.SessionMonitor
 import net.rsprox.shared.StreamDirection
+import net.rsprox.shared.settings.NopSettingSet
+import net.rsprox.shared.settings.Setting
+import net.rsprox.shared.settings.SettingCategory
+import net.rsprox.shared.settings.SettingSet
+import net.rsprox.shared.settings.SettingSetStore
 import java.nio.file.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -123,7 +127,8 @@ class ProxyConnectionContainerTest {
             0,
             monitor,
             DefaultPropertyFilterSetStore(Path.of("unused")),
-            DefaultSettingSetStore(Path.of("unused")),
+            // Recording privacy off: these recordings have no decoder, so the filter would leave packets out.
+            PrivacyOffSettings,
             false,
         ).also { it.setServerChannel(server) }
 
@@ -136,6 +141,25 @@ class ProxyConnectionContainerTest {
             .revision(243)
             .subRevision(subRevision)
             .world(World(TARGET, worldId, 0, 0, 0, "world$worldId.example.test", ""))
+
+    private object PrivacyOff : SettingSet by NopSettingSet {
+        override fun get(setting: Setting): Boolean =
+            setting.category != SettingCategory.RECORDING_PRIVACY && setting.enabled
+    }
+
+    private object PrivacyOffSettings : SettingSetStore {
+        override val size: Int = 1
+
+        override fun create(name: String): SettingSet = PrivacyOff
+
+        override fun delete(index: Int): SettingSet? = null
+
+        override fun get(index: Int): SettingSet = PrivacyOff
+
+        override fun getActive(): SettingSet = PrivacyOff
+
+        override fun setActive(index: Int) {}
+    }
 
     private companion object {
         private const val PORT = 43594

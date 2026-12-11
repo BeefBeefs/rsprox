@@ -7,6 +7,7 @@ import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoV2
 import net.rsprox.protocol.session.Session
 import net.rsprox.protocol.session.getActiveWorld
 import net.rsprox.protocol.session.getWorld
+import net.rsprox.protocol.session.playerInfoPrivacyListener
 import net.rsprox.protocol.v224.game.outgoing.decoder.prot.GameServerProt
 
 internal class PlayerInfoV2Decoder : ProxyMessageDecoder<PlayerInfoV2> {
@@ -18,6 +19,6 @@ internal class PlayerInfoV2Decoder : ProxyMessageDecoder<PlayerInfoV2> {
     ): PlayerInfoV2 {
         val activeWorld = session.getActiveWorld()
         val world = session.getWorld(activeWorld)
-        return world.playerInfoV2.decode(buffer.buffer)
+        return world.playerInfoV2.decode(buffer.buffer, session.playerInfoPrivacyListener)
     }
 }

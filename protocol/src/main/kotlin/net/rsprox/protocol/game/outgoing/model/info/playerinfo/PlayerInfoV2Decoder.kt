@@ -8,5 +8,11 @@ public interface PlayerInfoV2Decoder {
 
     public fun reset()
 
-    public fun decode(buffer: ByteBuf): PlayerInfoV2
+    public fun decode(buffer: ByteBuf): PlayerInfoV2 = decode(buffer, null)
+
+    /** Decodes [buffer], telling [privacyListener] where appearance and chat blocks sit in it. */
+    public fun decode(
+        buffer: ByteBuf,
+        privacyListener: PlayerInfoPrivacyListener?,
+    ): PlayerInfoV2
 }

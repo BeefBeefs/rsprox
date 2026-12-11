@@ -187,4 +187,88 @@ public enum class Setting(
         "Shows decimal coordinates for world entities (e.g. 3200.75 instead of x=3200, finex=96). " +
             "Does not work if Jagex-style coordinates are enabled.",
     ),
+    PRIVACY_ACCOUNT_IDENTITY(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Account Hash",
+        true,
+        "Leaves the account hash out of new recordings' headers and file names.",
+    ),
+    PRIVACY_DISPLAY_NAMES(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Display Names",
+        true,
+        "Replaces your display name and other players' names with same-length placeholders " +
+            "in recordings and the live view.",
+    ),
+    PRIVACY_SOCIAL(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Friends, Ignores and Clans",
+        true,
+        "Leaves friends lists, ignore lists, friends chat, clan and group packets out of recordings.",
+    ),
+    PRIVACY_CHAT(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Chat",
+        true,
+        "Leaves public, private, friends chat and clan messages out of recordings, " +
+            "blanks overhead chat and text typed into input dialogs.",
+    ),
+    PRIVACY_OTHER_PLAYERS(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Other Players",
+        true,
+        "Blanks other players' combat level, total level and colours, and leaves broadcasts out of recordings.",
+    ),
+    PRIVACY_STATS(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Stats and XP",
+        true,
+        "Leaves skill levels and experience out of recordings, along with level-up messages, " +
+            "your combat level and total level.",
+    ),
+    PRIVACY_QUESTS(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Quest Progress",
+        true,
+        "Zeroes quest, miniquest, achievement diary and quest point varps in recordings, " +
+            "and quest completion messages.",
+    ),
+    PRIVACY_BOSS_PROGRESS(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Kill Counts, Times and CAs",
+        true,
+        "Zeroes kill count, personal best and combat achievement varps in recordings, " +
+            "and the matching chat messages.",
+    ),
+    PRIVACY_PETS_COLLECTION(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Pets and Collection Log",
+        true,
+        "Zeroes pet and collection log varps in recordings, leaves the collection log inventory out, " +
+            "and redacts pet and collection log messages.",
+    ),
+    PRIVACY_BANK(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Bank and GE Offers",
+        true,
+        "Leaves bank, seed vault and group storage inventories and Grand Exchange offers out of recordings.",
+    ),
+    PRIVACY_BEHAVIOUR(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Input and Telemetry",
+        true,
+        "Leaves mouse, keyboard, camera, focus, window size, ping, telemetry and client-check packets " +
+            "out of recordings, and records your own packets at the time of the server packet before them.",
+    ),
 }

@@ -8,4 +8,5 @@ public enum class SettingCategory(
     NPC_INFO("NPC Info"),
     MISC("Miscellaneous"),
     WORLDENTITY_INFO("World Entity Info"),
+    RECORDING_PRIVACY("Recording Privacy"),
 }

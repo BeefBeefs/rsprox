@@ -22,6 +22,8 @@ import net.rsprox.protocol.session.Session
 import net.rsprox.proxy.config.BINARY_PATH
 import net.rsprox.proxy.plugin.DecoderLoader
 import net.rsprox.proxy.plugin.DecodingSession
+import net.rsprox.proxy.recording.privacy.RecordingPrivacyFilter
+import net.rsprox.proxy.recording.privacy.activeOrDefaults
 import net.rsprox.proxy.transcriber.LiveTranscriberSession
 import net.rsprox.proxy.unix.UnixSocketConnection
 import net.rsprox.proxy.util.NopSessionMonitor
@@ -76,6 +78,9 @@ public data class BinaryBlob(
     private var lastOutgoingBytes: Int = 0
     private var lastIncomingBytes: Int = 0
     private var serverChannel: Channel? = null
+    private val privacy: RecordingPrivacyFilter by lazy {
+        RecordingPrivacyFilter(header.revision, header.localPlayerIndex) { settings.activeOrDefaults() }
+    }
 
     public fun liveCache(): CacheProvider {
         return liveSession?.cacheProvider ?: error("Cache unavailable.")
@@ -125,16 +130,9 @@ public data class BinaryBlob(
             this.lastOutgoingBytes = 0
             this.lastBandwidthUpdate = TimeSource.Monotonic.markNow()
         }
-        try {
-            liveSession?.pass(direction, packet.copy())
-        } catch (error: Throwable) {
-            packet.release()
-            throw error
-        }
-        stream.append(
-            direction,
-            packet,
-        )
+        // The privacy filter takes the packet and returns what to record instead; the game is unaffected.
+        val holdTime = direction == StreamDirection.CLIENT_TO_SERVER && privacy.hidesInputTiming()
+        record(direction, privacy.filter(direction, packet), holdTime)
         val interval = writeIntervalSeconds
         if (interval != 0) {
             val elapsed = lastWrite.elapsedNow().inWholeSeconds
@@ -145,12 +143,29 @@ public data class BinaryBlob(
         }
     }
 
+    private fun record(
+        direction: StreamDirection,
+        packets: List<ByteBuf>,
+        holdTime: Boolean = false,
+    ) {
+        for ((index, packet) in packets.withIndex()) {
+            try {
+                liveSession?.pass(direction, packet.copy())
+            } catch (error: Throwable) {
+                for (remaining in packets.subList(index, packets.size)) remaining.release()
+                throw error
+            }
+            stream.append(direction, packet, holdTime)
+        }
+    }
+
     @Synchronized
     public fun close() {
         if (closed) {
             return
         }
         closed = true
+        record(StreamDirection.SERVER_TO_CLIENT, privacy.close())
         this.serverChannel = null
         write()
         liveSession?.flush()
@@ -448,6 +463,7 @@ public data class BinaryBlob(
             )
         this.liveSession = liveSession
         liveSession.setRevision(header.revision)
+        privacy.attach(latestPlugin)
     }
 
     public companion object {

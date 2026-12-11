@@ -9,10 +9,12 @@ import net.rsprox.observer.ObservationStatus
 import net.rsprox.observer.TrafficDirection
 import net.rsprox.proxy.binary.BinaryHeader
 import net.rsprox.proxy.plugin.DecoderLoader
+import net.rsprox.proxy.recording.privacy.activeOrDefaults
 import net.rsprox.proxy.util.UserUid
 import net.rsprox.shared.SessionMonitor
 import net.rsprox.shared.StreamDirection
 import net.rsprox.shared.filters.PropertyFilterSetStore
+import net.rsprox.shared.settings.Setting
 import net.rsprox.shared.settings.SettingSetStore
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
@@ -226,7 +228,10 @@ public class ObservedClientSession internal constructor(
                 val userId = if (hasIdentity) i64(rx, envelope.metadataOffset + 18) else last?.userId
                 val userHash = if (hasIdentity) i64(rx, envelope.metadataOffset + 26) else last?.userHash
                 val accountHash =
-                    if (userId != null &&
+                    if (settings.activeOrDefaults()[Setting.PRIVACY_ACCOUNT_IDENTITY]) {
+                        // Left out of the recording's header and file name.
+                        ByteArray(0)
+                    } else if (userId != null &&
                         userHash != null
                     ) {
                         UserUid(userId, userHash).hash

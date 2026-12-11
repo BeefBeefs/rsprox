@@ -8,9 +8,11 @@ import net.rsprot.buffer.bitbuffer.toBitBuf
 import net.rsprot.buffer.extensions.toJagByteBuf
 import net.rsprot.compression.HuffmanCodec
 import net.rsprox.protocol.common.CoordGrid
+import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoPrivacyListener
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoV2
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoV2Decoder
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerUpdateType
+import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PrivacyDataEncoding
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.extendedinfo.AppearanceExtendedInfo
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.extendedinfo.ChatExtendedInfo
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.extendedinfo.MoveSpeedExtendedInfo
@@ -82,7 +84,16 @@ internal class PlayerInfoClient(
         lowResolutionIndices.fill(0)
     }
 
-    override fun decode(buffer: ByteBuf): PlayerInfoV2 {
+    private var privacyListener: PlayerInfoPrivacyListener? = null
+    private var privacyBase: Int = 0
+    private var privacyIndex: Int = -1
+
+    override fun decode(
+        buffer: ByteBuf,
+        privacyListener: PlayerInfoPrivacyListener?,
+    ): PlayerInfoV2 {
+        this.privacyListener = privacyListener
+        this.privacyBase = buffer.readerIndex()
         extendedInfoCount = 0
         updateTypes.fill(UpdateType.LOW_RESOLUTION_IDLE)
         for (player in cachedPlayers) {
@@ -276,6 +287,7 @@ internal class PlayerInfoClient(
         for (i in 0..<extendedInfoCount) {
             val index = extendedInfoIndices[i]
             val player = checkNotNull(cachedPlayers[index])
+            privacyIndex = index
             var flag = buffer.g1()
             if (flag and EXTENDED_SHORT != 0) {
                 flag += buffer.g1() shl 8
@@ -321,7 +333,9 @@ internal class PlayerInfoClient(
         if (flags and APPEARANCE != 0) {
             val len = buffer.g1Alt1()
             val data = ByteArray(len)
+            val privacyOffset = buffer.buffer.readerIndex() - privacyBase
             buffer.gdataAlt3(data)
+            privacyListener?.appearance(privacyIndex, privacyOffset, data, PrivacyDataEncoding.ALT3)
             decodeAppearance(Unpooled.wrappedBuffer(data).toJagByteBuf(), blocks)
         }
         if (flags and FACE_ANGLE != 0) {
@@ -406,7 +420,9 @@ internal class PlayerInfoClient(
         val autotyper = buffer.g1Alt2() == 1
         val huffmanLength = buffer.g1Alt1()
         val data = ByteArray(huffmanLength)
+        val privacyOffset = buffer.buffer.readerIndex() - privacyBase
         buffer.gdataAlt3(data)
+        privacyListener?.chat(privacyIndex, privacyOffset, data, PrivacyDataEncoding.ALT3)
         val text = huffmanCodec.decode(Unpooled.wrappedBuffer(data))
         val colour = colourAndEffectsPacked ushr 8
         val effects = colourAndEffectsPacked and 0xFF
@@ -430,7 +446,9 @@ internal class PlayerInfoClient(
         val autotyper = buffer.g1Alt3() == 1
         val huffmanLength = buffer.g1Alt1()
         val data = ByteArray(huffmanLength)
+        val privacyOffset = buffer.buffer.readerIndex() - privacyBase
         buffer.gdataAlt2(data)
+        privacyListener?.chat(privacyIndex, privacyOffset, data, PrivacyDataEncoding.ALT2)
         val text = huffmanCodec.decode(Unpooled.wrappedBuffer(data))
         val colour = colourAndEffectsPacked ushr 8
         val effects = colourAndEffectsPacked and 0xFF

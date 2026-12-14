@@ -34,12 +34,18 @@ public class RecordingPrivacyFilter internal constructor(
     private val settings: () -> SettingSet,
     private val progressVars: ProgressVars,
     private val huffman: () -> HuffmanCodec,
+    private val minuteShift: Int,
 ) {
+    /**
+     * [minuteShift] is how many minutes earlier the recording's header says the login was (see
+     * [RecordedHeader]); the game's date varp is moved by as much.
+     */
     public constructor(
         revision: Int,
         localPlayerIndex: Int,
         settings: () -> SettingSet,
-    ) : this(revision, localPlayerIndex, settings, ProgressVars.DEFAULT, { HuffmanProvider.get() })
+        minuteShift: Int = 0,
+    ) : this(revision, localPlayerIndex, settings, ProgressVars.DEFAULT, { HuffmanProvider.get() }, minuteShift)
 
     private val layout = PrivacyLayout.of(revision)
     private val names = NamePseudonyms()
@@ -50,6 +56,15 @@ public class RecordingPrivacyFilter internal constructor(
     private var group: PendingGroup? = null
     private var active: SettingSet? = null
     private val warned = mutableSetOf<String>()
+
+    /** Whether the first tick has passed: the varps before it are the account's saved state. */
+    private var loginStateSent = false
+
+    /** The first `map_clock` value seen, so the clock starts at 0. */
+    private var clockBase: Int? = null
+
+    /** The first value of each lifetime counter. */
+    private val counterBases = mutableMapOf<Int, Int>()
 
     /** Gives the filter the revision's decoders; until then, packets are left out while any part is on. */
     public fun attach(decoder: RevisionDecoder) {
@@ -132,6 +147,7 @@ public class RecordingPrivacyFilter internal constructor(
         if (direction == StreamDirection.SERVER_TO_CLIENT) {
             // The decoders are run on every server packet, so player info always has the state it needs.
             val edits = decodeForState(decoder, opcode, packet)
+            if (name == "SERVER_TICK_END") loginStateSent = true
             if (!anyEnabled) return Output.Kept(packet, payload)
             if (name == "PACKET_GROUP_START") return Output.GroupStart(packet)
             return filterServer(packet, edits)
@@ -235,16 +251,44 @@ public class RecordingPrivacyFilter internal constructor(
         val values = fields.map { PrivacyLayout.read(input, it) }
         val idIndex = fields.indexOfFirst { PrivacyLayout.width(it) == 2 }
         val valueIndex = 1 - idIndex
-        val mask = progressVars.mask(values[idIndex], ::on)
-        if (mask == 0) return packet.keep()
+        val id = values[idIndex]
         val value = values[valueIndex]
-        val scrubbed = value and mask.inv()
+        var scrubbed = varpValue(id, value) and progressVars.mask(id, ::on).inv()
+        if (PrivacyLayout.width(fields[valueIndex]) == 1) {
+            // A rebased value can leave the byte range; keep it in the packet's 1-byte field.
+            scrubbed = scrubbed.coerceIn(Byte.MIN_VALUE.toInt(), Byte.MAX_VALUE.toInt())
+        }
         if (scrubbed == value) return packet.keep()
         val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         for ((index, field) in fields.withIndex()) {
             PrivacyLayout.write(output, field, if (index == valueIndex) scrubbed else values[index])
         }
         return packet.keep(output.buffer.toByteArray())
+    }
+
+    /** The value to record for varp [id], before the progress masks. */
+    private fun varpValue(
+        id: Int,
+        value: Int,
+    ): Int {
+        if (on(Setting.PRIVACY_TIME_AND_WORLD)) {
+            if (id == AccountVars.DATE_MINUTES) return if (value == 0) 0 else value - minuteShift
+            if (id in AccountVars.CLOCK) return clock(value)
+        }
+        if (on(Setting.PRIVACY_SOCIAL) && id in AccountVars.CLAN) return 0
+        if (on(Setting.PRIVACY_ACCOUNT_STATE)) {
+            if (id in AccountVars.COUNTERS) return value - counterBases.getOrPut(id) { value }
+            if (id in AccountVars.HIDDEN) return 0
+            if (!loginStateSent && id !in AccountVars.KEPT_AT_LOGIN) return 0
+        }
+        return value
+    }
+
+    /** A `map_clock` value counted from the first one seen. */
+    private fun clock(value: Int): Int {
+        if (value == 0) return 0
+        val base = clockBase ?: value.also { clockBase = it }
+        return value - base
     }
 
     private fun filterGameMessage(packet: Packet): Output {
@@ -299,23 +343,27 @@ public class RecordingPrivacyFilter internal constructor(
     }
 
     private fun filterClientScript(packet: Packet): Output {
-        if (!on(Setting.PRIVACY_DISPLAY_NAMES)) return packet.keep()
         val input = Unpooled.wrappedBuffer(packet.payload)
         val buffer = input.toJagByteBuf()
-        val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         val types = buffer.gjstr()
+        // The script id is the last field.
+        val scriptId = Unpooled.wrappedBuffer(packet.payload, packet.payload.size - 4, 4).readInt()
+        val rule = AccountVars.SCRIPTS[scriptId]?.takeIf { it.types == types && on(it.setting) }
+        val hideNames = on(Setting.PRIVACY_DISPLAY_NAMES)
+        if (!hideNames && rule == null) return packet.keep()
+        val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         output.pjstr(types)
         var changed = false
         fun copy(from: Int) {
             output.pdata(packet.payload, from, input.readerIndex() - from)
         }
         fun string(text: String) {
-            val replaced = names.replaceKnown(text)
+            val replaced = if (hideNames) names.replaceKnown(text) else text
             if (replaced != text) changed = true
             output.pjstr(replaced)
         }
         // Arguments follow in reverse order of their type characters, as the decoders read them.
-        for (char in types.reversed()) {
+        for ((position, char) in types.withIndex().reversed()) {
             val start = input.readerIndex()
             when (char) {
                 'W' -> {
@@ -333,8 +381,18 @@ public class RecordingPrivacyFilter internal constructor(
                     copy(start)
                 }
                 else -> {
-                    buffer.g4()
-                    copy(start)
+                    val value = buffer.g4()
+                    if (rule != null && rule.index == position) {
+                        val replaced =
+                            when (rule.action) {
+                                AccountVars.ScriptArgument.ZERO -> 0
+                                AccountVars.ScriptArgument.CLOCK -> clock(value)
+                            }
+                        if (replaced != value) changed = true
+                        output.p4(replaced)
+                    } else {
+                        copy(start)
+                    }
                 }
             }
         }

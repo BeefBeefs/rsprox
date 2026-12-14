@@ -6,6 +6,7 @@ import net.rsprot.buffer.extensions.toJagByteBuf
 import net.rsprox.proxy.worlds.World
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.TimeZone
 import kotlin.math.min
 
 @Suppress("DuplicatedCode")
@@ -48,10 +49,15 @@ public data class BinaryHeader(
         return buffer
     }
 
+    /** With [includeTime] false, the name only has the UTC date, e.g. `20260101.bin`. */
     @OptIn(ExperimentalStdlibApi::class)
-    public fun fileName(timestamp: Long = this.timestamp): String {
+    public fun fileName(
+        timestamp: Long = this.timestamp,
+        includeTime: Boolean = true,
+    ): String {
         val date = Date(timestamp)
-        val formattedDate = synchronized(FILE_NAME_DATE_FORMATTER) { FILE_NAME_DATE_FORMATTER.format(date) }
+        val formatter = if (includeTime) FILE_NAME_DATE_FORMATTER else FILE_NAME_DAY_FORMATTER
+        val formattedDate = synchronized(formatter) { formatter.format(date) }
         val hexHash = accountHash.toHexString(HexFormat.Default)
         val shortHash = hexHash.substring(0, min(7, hexHash.length))
         val suffix = if (shortHash.isEmpty()) "" else "-$shortHash"
@@ -236,6 +242,8 @@ public data class BinaryHeader(
         private const val BINARY_EXTENSION: String = "bin"
         public const val HEADER_VERSION: Int = 1
         private val FILE_NAME_DATE_FORMATTER = SimpleDateFormat("yyyyMMdd'T'HHmmss")
+        private val FILE_NAME_DAY_FORMATTER =
+            SimpleDateFormat("yyyyMMdd").apply { timeZone = TimeZone.getTimeZone("UTC") }
 
         public fun decode(buffer: JagByteBuf): BinaryHeader {
             val headerVersion = buffer.g4()

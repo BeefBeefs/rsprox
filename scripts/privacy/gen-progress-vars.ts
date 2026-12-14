@@ -78,9 +78,13 @@ const PATTERNS: [Category, RegExp][] = [
     ["boss_progress", /(^|_)PB(_|$)|PERSONAL_BEST|BEST_TIME/],
     // Combat achievements: task bitfields, totals, tier, points and their timers.
     ["boss_progress", /^CA_(TASK_|TOTAL_TASKS_COMPLETED|GENERAL|BOSS_TASKS|POINTS|TIER|PMOON_TIME)/],
-    // Pets owned or insured, and the collection log.
+    // Raid, boss and minigame totals, clue counts and kill times: all on the hiscores or close to them.
+    ["boss_progress", /^TOTAL_|^COMPLETED_CLUES|_KILLTIME/],
+    // Slayer task, tasks completed, points, unlocks and blocks.
+    ["boss_progress", /^SLAYER_(COUNT|TARGET|TASKS_COMPLETED|MORTIMER_TASKS|REWARDS_|STORED|MISC_PERM|POINTS)/],
+    // Pets owned or insured, and the collection log, including its last items obtained and their dates.
     ["pets_collection", /^(POH_MENAGERIE_|PET_INSURANCE|PET_MENAGERIE_)/],
-    ["pets_collection", /^COLLECTION_(ITEM_|COUNT|TOTAL)|^COLLECTION_.*_COMPLETED$/],
+    ["pets_collection", /^COLLECTION_(ITEM_|COUNT|TOTAL|OVERVIEW_)|^COLLECTION_.*_COMPLETED$/],
 ];
 for (const [category, pattern] of PATTERNS) {
     for (const [name, id] of varbitIds) {

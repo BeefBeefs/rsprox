@@ -22,6 +22,7 @@ import net.rsprox.protocol.session.Session
 import net.rsprox.proxy.config.BINARY_PATH
 import net.rsprox.proxy.plugin.DecoderLoader
 import net.rsprox.proxy.plugin.DecodingSession
+import net.rsprox.proxy.recording.privacy.RecordedHeader
 import net.rsprox.proxy.recording.privacy.RecordingPrivacyFilter
 import net.rsprox.proxy.recording.privacy.activeOrDefaults
 import net.rsprox.proxy.transcriber.LiveTranscriberSession
@@ -31,6 +32,7 @@ import net.rsprox.shared.SessionMonitor
 import net.rsprox.shared.StreamDirection
 import net.rsprox.shared.filters.PropertyFilterSetStore
 import net.rsprox.shared.indexing.NopBinaryIndex
+import net.rsprox.shared.settings.Setting
 import net.rsprox.shared.settings.SettingSetStore
 import net.rsprox.transcriber.state.SessionState
 import net.rsprox.transcriber.state.SessionTracker
@@ -78,8 +80,21 @@ public data class BinaryBlob(
     private var lastOutgoingBytes: Int = 0
     private var lastIncomingBytes: Int = 0
     private var serverChannel: Channel? = null
+    private val hidesTimeAndWorld: Boolean by lazy {
+        settings.activeOrDefaults()[Setting.PRIVACY_TIME_AND_WORLD]
+    }
+
+    /** The header as written to disk; [header] keeps the real login time and world for reconnecting. */
+    private val recordedHeader: BinaryHeader by lazy {
+        if (hidesTimeAndWorld) RecordedHeader.of(header) else header
+    }
     private val privacy: RecordingPrivacyFilter by lazy {
-        RecordingPrivacyFilter(header.revision, header.localPlayerIndex) { settings.activeOrDefaults() }
+        RecordingPrivacyFilter(
+            header.revision,
+            header.localPlayerIndex,
+            { settings.activeOrDefaults() },
+            RecordedHeader.minuteShift(header.timestamp, recordedHeader.timestamp),
+        )
     }
 
     public fun liveCache(): CacheProvider {
@@ -283,7 +298,7 @@ public data class BinaryBlob(
         if (file.isDirectory) {
             throw IllegalArgumentException("Path does not point to a file: $path")
         }
-        val header = header.encode(ByteBufAllocator.DEFAULT).buffer
+        val header = recordedHeader.encode(ByteBufAllocator.DEFAULT).buffer
         val streamCopy = stream.copy()
         val headerBytes = header.readableBytes()
         val streamBytes = streamCopy.readableBytes()
@@ -400,7 +415,10 @@ public data class BinaryBlob(
         check(recordingReservation == null) { "Recording path is already reserved." }
         try {
             recordingReservation =
-                binaryFolder?.let { RecordingFileReservation.create(BINARY_PATH.resolve(it), header.fileName()) }
+                binaryFolder?.let {
+                    val name = recordedHeader.fileName(includeTime = !hidesTimeAndWorld)
+                    RecordingFileReservation.create(BINARY_PATH.resolve(it), name)
+                }
         } catch (error: Exception) {
             if (onRecordingFailure != null) {
                 throw ObservationException(ObservationFailureKind.RECORDING, ObservationStage.RECORDING_SESSION, error)

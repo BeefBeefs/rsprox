@@ -207,7 +207,8 @@ public enum class Setting(
         SettingCategory.RECORDING_PRIVACY,
         "Hide Friends, Ignores and Clans",
         true,
-        "Leaves friends lists, ignore lists, friends chat, clan and group packets out of recordings.",
+        "Leaves friends lists, ignore lists, friends chat, clan and group packets out of recordings, " +
+            "and zeroes the clan varps (clan home world, rank, membership).",
     ),
     PRIVACY_CHAT(
         SettingGroup.LOGGING,
@@ -230,7 +231,7 @@ public enum class Setting(
         "Hide Stats and XP",
         true,
         "Leaves skill levels and experience out of recordings, along with level-up messages, " +
-            "your combat level and total level.",
+            "your combat level and total level (in appearance and in the side panel scripts).",
     ),
     PRIVACY_QUESTS(
         SettingGroup.LOGGING,
@@ -245,16 +246,16 @@ public enum class Setting(
         SettingCategory.RECORDING_PRIVACY,
         "Hide Kill Counts, Times and CAs",
         true,
-        "Zeroes kill count, personal best and combat achievement varps in recordings, " +
-            "and the matching chat messages.",
+        "Zeroes kill count, raid and boss total, personal best, combat achievement, clue count and " +
+            "Slayer varps in recordings, and the matching chat messages.",
     ),
     PRIVACY_PETS_COLLECTION(
         SettingGroup.LOGGING,
         SettingCategory.RECORDING_PRIVACY,
         "Hide Pets and Collection Log",
         true,
-        "Zeroes pet and collection log varps in recordings, leaves the collection log inventory out, " +
-            "and redacts pet and collection log messages.",
+        "Zeroes pet and collection log varps (including the last items obtained and their dates) in " +
+            "recordings, leaves the collection log inventory out, and redacts pet and collection log messages.",
     ),
     PRIVACY_BANK(
         SettingGroup.LOGGING,
@@ -262,6 +263,22 @@ public enum class Setting(
         "Hide Bank and GE Offers",
         true,
         "Leaves bank, seed vault and group storage inventories and Grand Exchange offers out of recordings.",
+    ),
+    PRIVACY_TIME_AND_WORLD(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Login Time and World",
+        true,
+        "Records the login time as the start of its day (UTC) and the world as 0, names the file by date " +
+            "only, and shifts the game's date and clock varps to match.",
+    ),
+    PRIVACY_ACCOUNT_STATE(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Account State",
+        true,
+        "Zeroes the account's saved state sent at login (every varp but a few combat and interface ones), " +
+            "lifetime counters (shown from 0), account age and account credit.",
     ),
     PRIVACY_BEHAVIOUR(
         SettingGroup.LOGGING,

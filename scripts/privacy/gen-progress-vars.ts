@@ -125,7 +125,8 @@ for (const [category, pattern] of PATTERNS) {
     for (const [category, entries] of varbits) {
         for (const [name, id] of entries) {
             const type = CacheDefinitions.getVarbit(id);
-            if (!type) {
+            // A varbit newer than the cache loads as an empty definition rather than null.
+            if (!type || type.baseVar === undefined) {
                 missing++;
                 continue;
             }

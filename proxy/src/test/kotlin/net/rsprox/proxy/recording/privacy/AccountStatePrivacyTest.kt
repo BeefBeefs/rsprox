@@ -26,6 +26,7 @@ class AccountStatePrivacyTest {
     private fun filter(
         settings: SettingSet = Settings(),
         minuteShift: Int = 0,
+        varpBits: VarpBits = VarpBits.WHOLE_VARPS,
     ): RecordingPrivacyFilter {
         val filter =
             RecordingPrivacyFilter(
@@ -45,6 +46,8 @@ class AccountStatePrivacyTest {
                 GameServerProtProviderV243,
                 GameServerProtProviderV243,
             ),
+            lazyOf(null),
+            lazyOf(varpBits),
         )
         return filter
     }
@@ -74,8 +77,10 @@ class AccountStatePrivacyTest {
         return values[fields.indexOfFirst { PrivacyLayout.width(it) != 2 }]
     }
 
-    private fun RecordingPrivacyFilter.tick() {
-        val output = filter(StreamDirection.SERVER_TO_CLIENT, Unpooled.wrappedBuffer(byteArrayOf(SERVER_TICK_END.toByte())))
+    private fun RecordingPrivacyFilter.tick() = send(SERVER_TICK_END)
+
+    private fun RecordingPrivacyFilter.send(opcode: Int) {
+        val output = filter(StreamDirection.SERVER_TO_CLIENT, Unpooled.wrappedBuffer(byteArrayOf(opcode.toByte())))
         assertEquals(1, output.size)
     }
 
@@ -113,6 +118,72 @@ class AccountStatePrivacyTest {
         filter.tick()
         // Later changes are gameplay and are recorded.
         assertEquals(12346, filter.varp(4767, 12346))
+    }
+
+    @Test
+    fun `a varp sent again shows only the varbits that changed`() {
+        // Varp 1105 holds combatlevel_transmit (bits 24-30) and sailing_xp (bits 1-10), among others.
+        val filter = filter(varpBits = VarpBits(mapOf(1105 to intArrayOf(0x7F shl 24, 0x3FF shl 1))))
+        val login = (126 shl 24) or (706 shl 1)
+        assertEquals(0, filter.varp(1105, login))
+        filter.tick()
+        // Sent again unchanged: still hidden.
+        assertEquals(0, filter.varp(1105, login))
+        // One varbit changes: only that one shows.
+        assertEquals(707 shl 1, filter.varp(1105, (126 shl 24) or (707 shl 1)))
+        // Bits outside any varbit show as they change.
+        assertEquals((707 shl 1) or 1, filter.varp(1105, (126 shl 24) or (707 shl 1) or 1))
+        // A varp first sent during play is gameplay.
+        assertEquals(5, filter.varp(4767, 5))
+    }
+
+    @Test
+    fun `without varbit positions a varp shows whole once it changes`() {
+        val filter = filter()
+        assertEquals(0, filter.varp(1105, 126 shl 24))
+        filter.tick()
+        assertEquals(0, filter.varp(1105, 126 shl 24))
+        assertEquals((126 shl 24) or 2, filter.varp(1105, (126 shl 24) or 2))
+    }
+
+    @Test
+    fun `the state sent again after a varp reset is hidden`() {
+        val filter = filter()
+        filter.tick()
+        filter.send(VARP_RESET)
+        assertEquals(0, filter.varp(4767, 12345))
+        filter.tick()
+        assertEquals(12346, filter.varp(4767, 12346))
+    }
+
+    @Test
+    fun `slayer and combat achievement messages are boss progress`() {
+        val filter = filter()
+        val slayer =
+            "<col=ef1020>You've completed </col>2 tasks<col=ef1020> and will need </col>3 more" +
+                "<col=ef1020> before you start receiving Slayer points; return to a Slayer master.</col>"
+        assertEquals("[redacted]", filter.message(slayer))
+        assertEquals("[redacted]", filter.message("You're assigned to kill TzHaar; only 12 more to go."))
+        assertEquals("[redacted]", filter.message("You have failed @ach_comp@Nibbler Chaser</col>: You cast a spell."))
+        assertEquals("You eat the Karambwan.", filter.message("You eat the Karambwan."))
+    }
+
+    /** Sends a game message and returns its text as recorded. */
+    private fun RecordingPrivacyFilter.message(text: String): String {
+        val payload = Unpooled.buffer().toJagByteBuf()
+        payload.pSmart1or2(0)
+        payload.p1(0)
+        payload.pjstr(text)
+        val packet = Unpooled.buffer()
+        packet.writeByte(MESSAGE_GAME)
+        packet.writeByte(payload.buffer.readableBytes())
+        packet.writeBytes(payload.buffer)
+        val output = filter(StreamDirection.SERVER_TO_CLIENT, packet).single().toJagByteBuf()
+        output.g1()
+        output.g1()
+        output.gSmart1or2()
+        output.g1()
+        return output.gjstr()
     }
 
     @Test
@@ -228,6 +299,8 @@ class AccountStatePrivacyTest {
     private companion object {
         private const val REVISION = 243
         private const val SERVER_TICK_END = 23
+        private const val VARP_RESET = 73
+        private const val MESSAGE_GAME = 119
         private const val VARP_SMALL = 83
         private const val RUNCLIENTSCRIPT = 86
         private const val VARP_LARGE = 90

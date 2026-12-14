@@ -60,6 +60,7 @@ public class RecordingPrivacyFilter internal constructor(
     private var playerInfoBroken = false
     private var npcInfoBroken = false
     private var pets: Lazy<PetTypes?> = lazyOf(null)
+    private var varpBits: Lazy<VarpBits> = lazyOf(VarpBits.WHOLE_VARPS)
     private var group: PendingGroup? = null
     private var active: SettingSet? = null
     private val warned = mutableSetOf<String>()
@@ -74,22 +75,36 @@ public class RecordingPrivacyFilter internal constructor(
     private val counterBases = mutableMapOf<Int, Int>()
 
     /**
+     * The last value sent and the value recorded for each varp hidden in the login state. A varp is often
+     * sent again with only some of its varbits changed (or none); only those show their real value.
+     */
+    private val sentVarps = mutableMapOf<Int, Int>()
+    private val recordedVarps = mutableMapOf<Int, Int>()
+
+    /**
      * Gives the filter the revision's decoders; until then, packets are left out while any part is on.
-     * The [cache] tells which NPCs are pets; without it, NPC info is left out while pets are hidden.
+     * The [cache] tells which NPCs are pets (without it, NPC info is left out while pets are hidden) and
+     * where varbits sit in their varps (without it, a varp sent again shows all of it if any bit changed).
      */
     public fun attach(
         decoder: RevisionDecoder,
         cache: Cache? = null,
     ) {
-        attach(decoder, if (cache == null) lazyOf(null) else lazy { PetTypes.of(cache) })
+        if (cache == null) {
+            attach(decoder, lazyOf(null))
+        } else {
+            attach(decoder, lazy { PetTypes.of(cache) }, lazy { VarpBits.of(cache) })
+        }
     }
 
     internal fun attach(
         decoder: RevisionDecoder,
         pets: Lazy<PetTypes?>,
+        varpBits: Lazy<VarpBits> = lazyOf(VarpBits.WHOLE_VARPS),
     ) {
         this.decoder = decoder
         this.pets = pets
+        this.varpBits = varpBits
         this.session =
             Session(localPlayerIndex, AttributeMap()).also {
                 it.playerInfoPrivacyListener = listener
@@ -170,6 +185,7 @@ public class RecordingPrivacyFilter internal constructor(
             // The decoders are run on every server packet, so player info always has the state it needs.
             val edits = decodeForState(decoder, opcode, packet)
             if (name == "SERVER_TICK_END") loginStateSent = true
+            if (name == "VARP_RESET") resetVarps()
             if (!anyEnabled) return Output.Kept(packet, payload)
             if (name == "PACKET_GROUP_START") return Output.GroupStart(packet)
             return filterServer(packet, edits)
@@ -321,9 +337,36 @@ public class RecordingPrivacyFilter internal constructor(
         if (on(Setting.PRIVACY_ACCOUNT_STATE)) {
             if (id in AccountVars.COUNTERS) return value - counterBases.getOrPut(id) { value }
             if (id in AccountVars.HIDDEN) return 0
-            if (!loginStateSent && id !in AccountVars.KEPT_AT_LOGIN) return 0
+            if (id !in AccountVars.KEPT_AT_LOGIN) return accountState(id, value)
         }
         return value
+    }
+
+    /**
+     * A varp hidden in the login state: 0 until the first tick, then only the varbits that change take their
+     * new value. A varp sent again unchanged, or with one varbit changed, keeps the rest hidden.
+     */
+    private fun accountState(
+        id: Int,
+        value: Int,
+    ): Int {
+        val previous = sentVarps.put(id, value) ?: 0
+        val recorded =
+            if (!loginStateSent) {
+                0
+            } else {
+                val changed = varpBits.value.changed(id, value xor previous)
+                (recordedVarps[id] ?: 0) and changed.inv() or (value and changed)
+            }
+        recordedVarps[id] = recorded
+        return recorded
+    }
+
+    /** The client sets every varp to 0, and the server usually sends the account's state again. */
+    private fun resetVarps() {
+        sentVarps.clear()
+        recordedVarps.clear()
+        loginStateSent = false
     }
 
     /** A `map_clock` value counted from the first one seen. */
@@ -790,7 +833,11 @@ public class RecordingPrivacyFilter internal constructor(
                 Setting.PRIVACY_BOSS_PROGRESS to
                     Regex(
                         "kill ?count|\\bcount is\\b|fight duration|challenge duration|personal best|" +
-                            "combat (?:achievement|task)|\\bduration\\b.*\\d:\\d\\d|\\btime\\b.*\\d:\\d\\d",
+                            "combat (?:achievement|task)|\\bduration\\b.*\\d:\\d\\d|\\btime\\b.*\\d:\\d\\d|" +
+                            // Slayer: points, the task streak and the task being assigned or counted down.
+                            "slayer (?:reward )?points?|tasks? in a row|assigned to kill|more to go|" +
+                            // A combat achievement failed: it shows which tasks are not done yet.
+                            "@ach_comp@",
                         RegexOption.IGNORE_CASE,
                     ),
                 Setting.PRIVACY_PETS to

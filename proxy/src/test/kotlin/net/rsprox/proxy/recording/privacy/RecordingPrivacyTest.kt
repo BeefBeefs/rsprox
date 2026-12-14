@@ -60,7 +60,7 @@ class RecordingPrivacyTest {
         // Cook's Assistant, Barrows kill counts and the pet insurance varp.
         assertEquals(-1, vars.mask(29) { it == Setting.PRIVACY_QUESTS })
         assertNotEquals(0, vars.mask(453) { it == Setting.PRIVACY_BOSS_PROGRESS })
-        assertNotEquals(0, vars.mask(866) { it == Setting.PRIVACY_PETS_COLLECTION })
+        assertNotEquals(0, vars.mask(866) { it == Setting.PRIVACY_PETS })
         // Run energy is not progress.
         assertEquals(0, vars.mask(173) { true })
     }

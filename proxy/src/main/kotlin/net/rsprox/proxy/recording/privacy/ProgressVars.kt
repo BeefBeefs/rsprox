@@ -29,6 +29,7 @@ internal class ProgressVars private constructor(
             mapOf(
                 "quests" to Setting.PRIVACY_QUESTS,
                 "boss_progress" to Setting.PRIVACY_BOSS_PROGRESS,
+                "pets" to Setting.PRIVACY_PETS,
                 "pets_collection" to Setting.PRIVACY_PETS_COLLECTION,
             )
 

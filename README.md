@@ -312,7 +312,8 @@ analysis:
 | Hide Stats and XP | Skill levels and experience, level-up messages, your combat and total level (also in the side panel scripts) |
 | Hide Quest Progress | Quest, miniquest, achievement diary and quest point varps, quest messages |
 | Hide Kill Counts, Times and CAs | Kill count, raid and boss total, personal best, combat achievement, clue count and Slayer varps and messages |
-| Hide Pets and Collection Log | Pet and collection log varps (including the last items obtained and their dates), the collection log inventory, pet messages |
+| Hide Pets | Your follower and the pets in houses (including fishbowls and holiday pets): their NPC type becomes an invisible NPC and their animations are cleared, so only their movement is left. Also pet varps and pet drop messages. A pet is any NPC with a "Pick-up" option, which also takes in a few quest followers |
+| Hide Collection Log | Collection log varps (including the last items obtained and their dates), the collection log inventory, collection log messages |
 | Hide Bank and GE Offers | Bank, seed vault and group storage inventories, Grand Exchange offers |
 | Hide Login Time and World | The login time becomes the start of its day (UTC) and the world 0, in the header and the file name (date only); the game's date varp moves to match and its tick clock (`map_clock`) starts at 0 |
 | Hide Account State | The account's saved state sent at login: every varp is zeroed except a short list the client needs for combat (attack style, prayers, run, special attack, spellbook, poison, HP bars, music). Lifetime counters (damage dealt, food eaten, deaths...) count from 0, and account age and account credit are zeroed. Varps that change later in the recording are recorded as they change |

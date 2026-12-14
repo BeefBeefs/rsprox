@@ -9,5 +9,6 @@ public interface NpcInfoDecoder {
         large: Boolean,
         baseCoord: CoordGrid,
         version: Int,
+        privacyListener: NpcInfoPrivacyListener? = null,
     ): NpcInfo
 }

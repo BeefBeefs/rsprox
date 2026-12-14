@@ -34,7 +34,7 @@ function readGameVals(file: string): Map<string, number> {
 const varbitIds = readGameVals(path.join(GAMEVAL_DIR, "VarbitID.ts"));
 const varpIds = readGameVals(path.join(GAMEVAL_DIR, "VarPlayerID.ts"));
 
-type Category = "quests" | "boss_progress" | "pets_collection";
+type Category = "quests" | "boss_progress" | "pets" | "pets_collection";
 const varps = new Map<Category, Map<string, number>>();
 const varbits = new Map<Category, Map<string, number>>();
 function add(target: Map<Category, Map<string, number>>, category: Category, name: string, id: number) {
@@ -82,8 +82,9 @@ const PATTERNS: [Category, RegExp][] = [
     ["boss_progress", /^TOTAL_|^COMPLETED_CLUES|_KILLTIME/],
     // Slayer task, tasks completed, points, unlocks and blocks.
     ["boss_progress", /^SLAYER_(COUNT|TARGET|TASKS_COMPLETED|MORTIMER_TASKS|REWARDS_|STORED|MISC_PERM|POINTS)/],
-    // Pets owned or insured, and the collection log, including its last items obtained and their dates.
-    ["pets_collection", /^(POH_MENAGERIE_|PET_INSURANCE|PET_MENAGERIE_)/],
+    // Pets owned or insured.
+    ["pets", /^(POH_MENAGERIE_|PET_INSURANCE|PET_MENAGERIE_)/],
+    // The collection log, including its last items obtained and their dates.
     ["pets_collection", /^COLLECTION_(ITEM_|COUNT|TOTAL|OVERVIEW_)|^COLLECTION_.*_COMPLETED$/],
 ];
 for (const [category, pattern] of PATTERNS) {

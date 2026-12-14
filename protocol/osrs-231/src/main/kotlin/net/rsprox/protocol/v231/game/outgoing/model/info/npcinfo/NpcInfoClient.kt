@@ -11,6 +11,8 @@ import net.rsprox.protocol.exceptions.DecodeError
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.MoveSpeed
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfo
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoDecoder
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoPrivacyListener
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcPrivacyIdKind
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcUpdateType
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.extendedinfo.BaseAnimationSetExtendedInfo
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.extendedinfo.BodyCustomisationExtendedInfo
@@ -52,12 +54,19 @@ internal class NpcInfoClient(
     private val updates: MutableMap<Int, UpdateType> = mutableMapOf()
     private val extendedInfoBlocks: MutableMap<Int, List<ExtendedInfo>> = mutableMapOf()
 
+    private var privacyListener: NpcInfoPrivacyListener? = null
+    private var privacyBase: Int = 0
+    private var privacyIndex: Int = -1
+
     override fun decode(
         buffer: ByteBuf,
         large: Boolean,
         baseCoord: CoordGrid,
         version: Int,
+        privacyListener: NpcInfoPrivacyListener?,
     ): NpcInfo {
+        this.privacyListener = privacyListener
+        this.privacyBase = buffer.readerIndex()
         deletedNPCCount = 0
         extraUpdateNPCCount = 0
         buffer.toBitBuf().use { bitBuffer ->
@@ -129,6 +138,7 @@ internal class NpcInfoClient(
     private fun processExtendedInfo(buffer: JagByteBuf) {
         for (i in 0..<extraUpdateNPCCount) {
             val index = extraUpdateNPC[i]
+            privacyIndex = index
             val npc = checkNotNull(npc[index])
             var flag = buffer.g1()
             if ((flag and EXTENDED_SHORT) != 0) {
@@ -331,7 +341,9 @@ internal class NpcInfoClient(
         val count = buffer.g1Alt2()
         for (i in 0..<count) {
             val slot = buffer.g1Alt3()
+            val privacyOffset = buffer.buffer.readerIndex() - privacyBase
             val id = buffer.g2()
+            privacyListener?.extendedId(privacyIndex, NpcPrivacyIdKind.SPOTANIM, id, privacyOffset, "g2")
             val heightAndDelay = buffer.g4Alt2()
             val height = heightAndDelay ushr 16
             val delay = heightAndDelay and 0xFFFF
@@ -344,7 +356,9 @@ internal class NpcInfoClient(
         buffer: JagByteBuf,
         blocks: MutableList<ExtendedInfo>,
     ) {
+        val privacyOffset = buffer.buffer.readerIndex() - privacyBase
         val id = buffer.g2()
+        privacyListener?.extendedId(privacyIndex, NpcPrivacyIdKind.SEQUENCE, id, privacyOffset, "g2")
         val delay = buffer.g1Alt2()
         blocks += SequenceExtendedInfo(id, delay)
     }
@@ -383,7 +397,9 @@ internal class NpcInfoClient(
         blocks: MutableList<ExtendedInfo>,
         npc: Npc,
     ) {
+        val privacyOffset = buffer.buffer.readerIndex() - privacyBase
         val id = buffer.g2()
+        privacyListener?.extendedId(privacyIndex, NpcPrivacyIdKind.TRANSFORMATION, id, privacyOffset, "g2")
         blocks += TransformationExtendedInfo(id)
         npc.id = id
     }
@@ -738,7 +754,9 @@ internal class NpcInfoClient(
                     val extendedInfo = buffer.gBits(1)
                     val deltaZ = decodeDelta(large, buffer)
                     val angle = NPC_TURN_ANGLES[buffer.gBits(3)]
+                    val privacyBit = buffer.readerIndex()
                     npc.id = buffer.gBits(14)
+                    privacyListener?.type(index, npc.id, privacyBit - privacyBase * 8, buffer.readerIndex() - privacyBit)
                     if (isNew) {
                         npc.turnAngle = angle
                         npc.angle = angle

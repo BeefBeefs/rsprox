@@ -249,13 +249,22 @@ public enum class Setting(
         "Zeroes kill count, raid and boss total, personal best, combat achievement, clue count and " +
             "Slayer varps in recordings, and the matching chat messages.",
     ),
+    PRIVACY_PETS(
+        SettingGroup.LOGGING,
+        SettingCategory.RECORDING_PRIVACY,
+        "Hide Pets",
+        true,
+        "Draws your follower and the pets in houses as an invisible NPC in recordings, without their " +
+            "animations, and zeroes the pet varps and pet drop messages.",
+    ),
+    // The name predates the pets' own setting; it is kept so saved settings still apply.
     PRIVACY_PETS_COLLECTION(
         SettingGroup.LOGGING,
         SettingCategory.RECORDING_PRIVACY,
-        "Hide Pets and Collection Log",
+        "Hide Collection Log",
         true,
-        "Zeroes pet and collection log varps (including the last items obtained and their dates) in " +
-            "recordings, leaves the collection log inventory out, and redacts pet and collection log messages.",
+        "Zeroes collection log varps (including the last items obtained and their dates) in recordings, " +
+            "leaves the collection log inventory out, and redacts collection log messages.",
     ),
     PRIVACY_BANK(
         SettingGroup.LOGGING,

@@ -481,7 +481,7 @@ public data class BinaryBlob(
             )
         this.liveSession = liveSession
         liveSession.setRevision(header.revision)
-        privacy.attach(latestPlugin)
+        privacy.attach(latestPlugin, provider.get())
     }
 
     public companion object {

@@ -6,11 +6,15 @@ import io.netty.buffer.Unpooled
 import net.rsprot.buffer.extensions.toJagByteBuf
 import net.rsprot.compression.HuffmanCodec
 import net.rsprot.protocol.Prot
+import net.rsprox.cache.api.Cache
 import net.rsprox.protocol.exceptions.DecodeError
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoPrivacyListener
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcPrivacyIdKind
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoPrivacyListener
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PrivacyDataEncoding
 import net.rsprox.protocol.session.AttributeMap
 import net.rsprox.protocol.session.Session
+import net.rsprox.protocol.session.npcInfoPrivacyListener
 import net.rsprox.protocol.session.playerInfoPrivacyListener
 import net.rsprox.proxy.binary.BinaryStream
 import net.rsprox.proxy.huffman.HuffmanProvider
@@ -50,9 +54,12 @@ public class RecordingPrivacyFilter internal constructor(
     private val layout = PrivacyLayout.of(revision)
     private val names = NamePseudonyms()
     private val listener = Listener()
+    private val npcListener = NpcListener()
     private var decoder: RevisionDecoder? = null
     private var session: Session? = null
     private var playerInfoBroken = false
+    private var npcInfoBroken = false
+    private var pets: Lazy<PetTypes?> = lazyOf(null)
     private var group: PendingGroup? = null
     private var active: SettingSet? = null
     private val warned = mutableSetOf<String>()
@@ -66,12 +73,27 @@ public class RecordingPrivacyFilter internal constructor(
     /** The first value of each lifetime counter. */
     private val counterBases = mutableMapOf<Int, Int>()
 
-    /** Gives the filter the revision's decoders; until then, packets are left out while any part is on. */
-    public fun attach(decoder: RevisionDecoder) {
+    /**
+     * Gives the filter the revision's decoders; until then, packets are left out while any part is on.
+     * The [cache] tells which NPCs are pets; without it, NPC info is left out while pets are hidden.
+     */
+    public fun attach(
+        decoder: RevisionDecoder,
+        cache: Cache? = null,
+    ) {
+        attach(decoder, if (cache == null) lazyOf(null) else lazy { PetTypes.of(cache) })
+    }
+
+    internal fun attach(
+        decoder: RevisionDecoder,
+        pets: Lazy<PetTypes?>,
+    ) {
         this.decoder = decoder
+        this.pets = pets
         this.session =
             Session(localPlayerIndex, AttributeMap()).also {
                 it.playerInfoPrivacyListener = listener
+                it.npcInfoPrivacyListener = npcListener
             }
     }
 
@@ -164,9 +186,17 @@ public class RecordingPrivacyFilter internal constructor(
         val session = checkNotNull(session)
         val playerInfo = packet.name.startsWith("PLAYER_INFO")
         listener.begin()
+        npcListener.begin()
         try {
             decoder.decodeServerPacket(opcode, Unpooled.wrappedBuffer(packet.payload).toJagByteBuf(), session)
         } catch (error: Throwable) {
+            if (packet.name.startsWith("NPC_INFO")) {
+                npcInfoBroken = true
+                warnOnce("npc-info-state") {
+                    "Recording privacy lost track of NPC info (${error.javaClass.simpleName}); " +
+                        "NPC info is left out of the rest of this recording while pets are hidden."
+                }
+            }
             if (playerInfo || error is DecodeError) {
                 playerInfoBroken = true
                 warnOnce("player-info-state") {
@@ -187,6 +217,7 @@ public class RecordingPrivacyFilter internal constructor(
         val payload = packet.payload
         return when {
             name.startsWith("PLAYER_INFO") -> filterPlayerInfo(packet, playerInfoEdits)
+            name.startsWith("NPC_INFO") -> filterNpcInfo(packet)
             on(Setting.PRIVACY_SOCIAL) && isServerSocial(name) -> packet.drop()
             on(Setting.PRIVACY_CHAT) && name in SERVER_CHAT -> packet.drop()
             on(Setting.PRIVACY_STATS) && name in SERVER_STATS -> packet.drop()
@@ -239,6 +270,17 @@ public class RecordingPrivacyFilter internal constructor(
         for (edit in edits) {
             edit.bytes.copyInto(payload, edit.offset)
         }
+        return packet.keep(payload)
+    }
+
+    /** Pets become an NPC with no model, and their animations and spot animations are cleared. */
+    private fun filterNpcInfo(packet: Packet): Output {
+        if (!on(Setting.PRIVACY_PETS)) return packet.keep()
+        if (npcInfoBroken || npcListener.failed || pets.value == null) return packet.drop()
+        val edits = npcListener.end()
+        if (edits.isEmpty()) return packet.keep()
+        val payload = packet.payload.copyOf()
+        for (edit in edits) edit.apply(payload)
         return packet.keep(payload)
     }
 
@@ -486,6 +528,56 @@ public class RecordingPrivacyFilter internal constructor(
         }
     }
 
+    /** Follows which NPCs are pets, and where their types and animations are in the payload being decoded. */
+    private inner class NpcListener : NpcInfoPrivacyListener {
+        private val petIndices = mutableSetOf<Int>()
+        private var edits = mutableListOf<NpcEdit>()
+        var failed: Boolean = false
+            private set
+
+        fun begin() {
+            edits = mutableListOf()
+            failed = false
+        }
+
+        fun end(): List<NpcEdit> = edits
+
+        private fun isPet(id: Int): Boolean = pets.value?.isPet(id) ?: false
+
+        override fun type(
+            npcIndex: Int,
+            id: Int,
+            bitOffset: Int,
+            bitCount: Int,
+        ) {
+            if (!isPet(id)) {
+                petIndices -= npcIndex
+                return
+            }
+            petIndices += npcIndex
+            if (PetTypes.PLACEHOLDER >= 1 shl bitCount) {
+                failed = true
+                return
+            }
+            edits += NpcEdit.Bits(bitOffset, bitCount, PetTypes.PLACEHOLDER)
+        }
+
+        override fun extendedId(
+            npcIndex: Int,
+            kind: NpcPrivacyIdKind,
+            id: Int,
+            offset: Int,
+            field: String,
+        ) {
+            if (kind == NpcPrivacyIdKind.TRANSFORMATION && isPet(id)) petIndices += npcIndex
+            if (npcIndex !in petIndices) return
+            val replacement = if (kind == NpcPrivacyIdKind.TRANSFORMATION) PetTypes.PLACEHOLDER else NO_ID
+            val output = Unpooled.buffer(2).toJagByteBuf()
+            PrivacyLayout.write(output, field, replacement)
+            edits += NpcEdit.Bytes(offset, output.buffer.toByteArray())
+        }
+    }
+
     /** Rewrites a decoded appearance block in place; true if anything changed. */
     private fun scrubAppearance(
         playerIndex: Int,
@@ -594,10 +686,43 @@ public class RecordingPrivacyFilter internal constructor(
         val bytes: ByteArray,
     )
 
+    private sealed interface NpcEdit {
+        fun apply(payload: ByteArray)
+
+        class Bytes(
+            val offset: Int,
+            val bytes: ByteArray,
+        ) : NpcEdit {
+            override fun apply(payload: ByteArray) {
+                bytes.copyInto(payload, offset)
+            }
+        }
+
+        /** [count] bits from [bitOffset], most significant bit first, as bit buffers write them. */
+        class Bits(
+            val bitOffset: Int,
+            val count: Int,
+            val value: Int,
+        ) : NpcEdit {
+            override fun apply(payload: ByteArray) {
+                for (i in 0..<count) {
+                    val bit = (value ushr (count - 1 - i)) and 1
+                    val position = bitOffset + i
+                    val mask = 0x80 ushr (position and 7)
+                    val byte = payload[position ushr 3].toInt()
+                    payload[position ushr 3] = (if (bit == 1) byte or mask else byte and mask.inv()).toByte()
+                }
+            }
+        }
+    }
+
     internal companion object {
         private val logger = InlineLogger()
         private const val REDACTED = "[redacted]"
         private const val MAX_PADDING_SPACES = 64
+
+        /** -1 as an unsigned 2-byte id: no animation. */
+        private const val NO_ID = 0xFFFF
 
         /** The settings that filter packets; the account hash setting only changes the header. */
         private val PACKET_SETTINGS =
@@ -668,9 +793,14 @@ public class RecordingPrivacyFilter internal constructor(
                             "combat (?:achievement|task)|\\bduration\\b.*\\d:\\d\\d|\\btime\\b.*\\d:\\d\\d",
                         RegexOption.IGNORE_CASE,
                     ),
+                Setting.PRIVACY_PETS to
+                    Regex(
+                        "funny feeling|sneaking into your backpack",
+                        RegexOption.IGNORE_CASE,
+                    ),
                 Setting.PRIVACY_PETS_COLLECTION to
                     Regex(
-                        "funny feeling|sneaking into your backpack|collection log",
+                        "collection log",
                         RegexOption.IGNORE_CASE,
                     ),
                 Setting.PRIVACY_QUESTS to

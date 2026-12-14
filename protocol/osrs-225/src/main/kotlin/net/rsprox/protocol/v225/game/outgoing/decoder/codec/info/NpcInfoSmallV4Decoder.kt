@@ -8,6 +8,7 @@ import net.rsprox.protocol.session.Session
 import net.rsprox.protocol.session.getActiveWorld
 import net.rsprox.protocol.session.getNpcInfoBaseCoord
 import net.rsprox.protocol.session.getWorld
+import net.rsprox.protocol.session.npcInfoPrivacyListener
 import net.rsprox.protocol.v225.game.outgoing.decoder.prot.GameServerProt
 
 internal class NpcInfoSmallV4Decoder : ProxyMessageDecoder<NpcInfo> {
@@ -24,6 +25,7 @@ internal class NpcInfoSmallV4Decoder : ProxyMessageDecoder<NpcInfo> {
             false,
             session.getNpcInfoBaseCoord(),
             4,
+            session.npcInfoPrivacyListener,
         )
     }
 }

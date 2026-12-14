@@ -6,11 +6,15 @@ import io.netty.buffer.Unpooled
 import net.rsprot.buffer.extensions.toJagByteBuf
 import net.rsprot.compression.HuffmanCodec
 import net.rsprot.protocol.Prot
+import net.rsprox.cache.api.Cache
 import net.rsprox.protocol.exceptions.DecodeError
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoPrivacyListener
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcPrivacyIdKind
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoPrivacyListener
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PrivacyDataEncoding
 import net.rsprox.protocol.session.AttributeMap
 import net.rsprox.protocol.session.Session
+import net.rsprox.protocol.session.npcInfoPrivacyListener
 import net.rsprox.protocol.session.playerInfoPrivacyListener
 import net.rsprox.proxy.binary.BinaryStream
 import net.rsprox.proxy.huffman.HuffmanProvider
@@ -34,29 +38,77 @@ public class RecordingPrivacyFilter internal constructor(
     private val settings: () -> SettingSet,
     private val progressVars: ProgressVars,
     private val huffman: () -> HuffmanCodec,
+    private val minuteShift: Int,
 ) {
+    /**
+     * [minuteShift] is how many minutes earlier the recording's header says the login was (see
+     * [RecordedHeader]); the game's date varp is moved by as much.
+     */
     public constructor(
         revision: Int,
         localPlayerIndex: Int,
         settings: () -> SettingSet,
-    ) : this(revision, localPlayerIndex, settings, ProgressVars.DEFAULT, { HuffmanProvider.get() })
+        minuteShift: Int = 0,
+    ) : this(revision, localPlayerIndex, settings, ProgressVars.DEFAULT, { HuffmanProvider.get() }, minuteShift)
 
     private val layout = PrivacyLayout.of(revision)
     private val names = NamePseudonyms()
     private val listener = Listener()
+    private val npcListener = NpcListener()
     private var decoder: RevisionDecoder? = null
     private var session: Session? = null
     private var playerInfoBroken = false
+    private var npcInfoBroken = false
+    private var pets: Lazy<PetTypes?> = lazyOf(null)
+    private var varpBits: Lazy<VarpBits> = lazyOf(VarpBits.WHOLE_VARPS)
     private var group: PendingGroup? = null
     private var active: SettingSet? = null
     private val warned = mutableSetOf<String>()
 
-    /** Gives the filter the revision's decoders; until then, packets are left out while any part is on. */
-    public fun attach(decoder: RevisionDecoder) {
+    /** Whether the first tick has passed: the varps before it are the account's saved state. */
+    private var loginStateSent = false
+
+    /** The first `map_clock` value seen, so the clock starts at 0. */
+    private var clockBase: Int? = null
+
+    /** The first value of each lifetime counter. */
+    private val counterBases = mutableMapOf<Int, Int>()
+
+    /**
+     * The last value sent and the value recorded for each varp hidden in the login state. A varp is often
+     * sent again with only some of its varbits changed (or none); only those show their real value.
+     */
+    private val sentVarps = mutableMapOf<Int, Int>()
+    private val recordedVarps = mutableMapOf<Int, Int>()
+
+    /**
+     * Gives the filter the revision's decoders; until then, packets are left out while any part is on.
+     * The [cache] tells which NPCs are pets (without it, NPC info is left out while pets are hidden) and
+     * where varbits sit in their varps (without it, a varp sent again shows all of it if any bit changed).
+     */
+    public fun attach(
+        decoder: RevisionDecoder,
+        cache: Cache? = null,
+    ) {
+        if (cache == null) {
+            attach(decoder, lazyOf(null))
+        } else {
+            attach(decoder, lazy { PetTypes.of(cache) }, lazy { VarpBits.of(cache) })
+        }
+    }
+
+    internal fun attach(
+        decoder: RevisionDecoder,
+        pets: Lazy<PetTypes?>,
+        varpBits: Lazy<VarpBits> = lazyOf(VarpBits.WHOLE_VARPS),
+    ) {
         this.decoder = decoder
+        this.pets = pets
+        this.varpBits = varpBits
         this.session =
             Session(localPlayerIndex, AttributeMap()).also {
                 it.playerInfoPrivacyListener = listener
+                it.npcInfoPrivacyListener = npcListener
             }
     }
 
@@ -132,6 +184,8 @@ public class RecordingPrivacyFilter internal constructor(
         if (direction == StreamDirection.SERVER_TO_CLIENT) {
             // The decoders are run on every server packet, so player info always has the state it needs.
             val edits = decodeForState(decoder, opcode, packet)
+            if (name == "SERVER_TICK_END") loginStateSent = true
+            if (name == "VARP_RESET") resetVarps()
             if (!anyEnabled) return Output.Kept(packet, payload)
             if (name == "PACKET_GROUP_START") return Output.GroupStart(packet)
             return filterServer(packet, edits)
@@ -148,9 +202,17 @@ public class RecordingPrivacyFilter internal constructor(
         val session = checkNotNull(session)
         val playerInfo = packet.name.startsWith("PLAYER_INFO")
         listener.begin()
+        npcListener.begin()
         try {
             decoder.decodeServerPacket(opcode, Unpooled.wrappedBuffer(packet.payload).toJagByteBuf(), session)
         } catch (error: Throwable) {
+            if (packet.name.startsWith("NPC_INFO")) {
+                npcInfoBroken = true
+                warnOnce("npc-info-state") {
+                    "Recording privacy lost track of NPC info (${error.javaClass.simpleName}); " +
+                        "NPC info is left out of the rest of this recording while pets are hidden."
+                }
+            }
             if (playerInfo || error is DecodeError) {
                 playerInfoBroken = true
                 warnOnce("player-info-state") {
@@ -171,6 +233,7 @@ public class RecordingPrivacyFilter internal constructor(
         val payload = packet.payload
         return when {
             name.startsWith("PLAYER_INFO") -> filterPlayerInfo(packet, playerInfoEdits)
+            name.startsWith("NPC_INFO") -> filterNpcInfo(packet)
             on(Setting.PRIVACY_SOCIAL) && isServerSocial(name) -> packet.drop()
             on(Setting.PRIVACY_CHAT) && name in SERVER_CHAT -> packet.drop()
             on(Setting.PRIVACY_STATS) && name in SERVER_STATS -> packet.drop()
@@ -226,6 +289,17 @@ public class RecordingPrivacyFilter internal constructor(
         return packet.keep(payload)
     }
 
+    /** Pets become an NPC with no model, and their animations and spot animations are cleared. */
+    private fun filterNpcInfo(packet: Packet): Output {
+        if (!on(Setting.PRIVACY_PETS)) return packet.keep()
+        if (npcInfoBroken || npcListener.failed || pets.value == null) return packet.drop()
+        val edits = npcListener.end()
+        if (edits.isEmpty()) return packet.keep()
+        val payload = packet.payload.copyOf()
+        for (edit in edits) edit.apply(payload)
+        return packet.keep(payload)
+    }
+
     private fun filterVarp(
         packet: Packet,
         fields: List<String>?,
@@ -235,16 +309,71 @@ public class RecordingPrivacyFilter internal constructor(
         val values = fields.map { PrivacyLayout.read(input, it) }
         val idIndex = fields.indexOfFirst { PrivacyLayout.width(it) == 2 }
         val valueIndex = 1 - idIndex
-        val mask = progressVars.mask(values[idIndex], ::on)
-        if (mask == 0) return packet.keep()
+        val id = values[idIndex]
         val value = values[valueIndex]
-        val scrubbed = value and mask.inv()
+        var scrubbed = varpValue(id, value) and progressVars.mask(id, ::on).inv()
+        if (PrivacyLayout.width(fields[valueIndex]) == 1) {
+            // A rebased value can leave the byte range; keep it in the packet's 1-byte field.
+            scrubbed = scrubbed.coerceIn(Byte.MIN_VALUE.toInt(), Byte.MAX_VALUE.toInt())
+        }
         if (scrubbed == value) return packet.keep()
         val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         for ((index, field) in fields.withIndex()) {
             PrivacyLayout.write(output, field, if (index == valueIndex) scrubbed else values[index])
         }
         return packet.keep(output.buffer.toByteArray())
+    }
+
+    /** The value to record for varp [id], before the progress masks. */
+    private fun varpValue(
+        id: Int,
+        value: Int,
+    ): Int {
+        if (on(Setting.PRIVACY_TIME_AND_WORLD)) {
+            if (id == AccountVars.DATE_MINUTES) return if (value == 0) 0 else value - minuteShift
+            if (id in AccountVars.CLOCK) return clock(value)
+        }
+        if (on(Setting.PRIVACY_SOCIAL) && id in AccountVars.CLAN) return 0
+        if (on(Setting.PRIVACY_ACCOUNT_STATE)) {
+            if (id in AccountVars.COUNTERS) return value - counterBases.getOrPut(id) { value }
+            if (id in AccountVars.HIDDEN) return 0
+            if (id !in AccountVars.KEPT_AT_LOGIN) return accountState(id, value)
+        }
+        return value
+    }
+
+    /**
+     * A varp hidden in the login state: 0 until the first tick, then only the varbits that change take their
+     * new value. A varp sent again unchanged, or with one varbit changed, keeps the rest hidden.
+     */
+    private fun accountState(
+        id: Int,
+        value: Int,
+    ): Int {
+        val previous = sentVarps.put(id, value) ?: 0
+        val recorded =
+            if (!loginStateSent) {
+                0
+            } else {
+                val changed = varpBits.value.changed(id, value xor previous)
+                (recordedVarps[id] ?: 0) and changed.inv() or (value and changed)
+            }
+        recordedVarps[id] = recorded
+        return recorded
+    }
+
+    /** The client sets every varp to 0, and the server usually sends the account's state again. */
+    private fun resetVarps() {
+        sentVarps.clear()
+        recordedVarps.clear()
+        loginStateSent = false
+    }
+
+    /** A `map_clock` value counted from the first one seen. */
+    private fun clock(value: Int): Int {
+        if (value == 0) return 0
+        val base = clockBase ?: value.also { clockBase = it }
+        return value - base
     }
 
     private fun filterGameMessage(packet: Packet): Output {
@@ -299,23 +428,27 @@ public class RecordingPrivacyFilter internal constructor(
     }
 
     private fun filterClientScript(packet: Packet): Output {
-        if (!on(Setting.PRIVACY_DISPLAY_NAMES)) return packet.keep()
         val input = Unpooled.wrappedBuffer(packet.payload)
         val buffer = input.toJagByteBuf()
-        val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         val types = buffer.gjstr()
+        // The script id is the last field.
+        val scriptId = Unpooled.wrappedBuffer(packet.payload, packet.payload.size - 4, 4).readInt()
+        val rule = AccountVars.SCRIPTS[scriptId]?.takeIf { it.types == types && on(it.setting) }
+        val hideNames = on(Setting.PRIVACY_DISPLAY_NAMES)
+        if (!hideNames && rule == null) return packet.keep()
+        val output = Unpooled.buffer(packet.payload.size).toJagByteBuf()
         output.pjstr(types)
         var changed = false
         fun copy(from: Int) {
             output.pdata(packet.payload, from, input.readerIndex() - from)
         }
         fun string(text: String) {
-            val replaced = names.replaceKnown(text)
+            val replaced = if (hideNames) names.replaceKnown(text) else text
             if (replaced != text) changed = true
             output.pjstr(replaced)
         }
         // Arguments follow in reverse order of their type characters, as the decoders read them.
-        for (char in types.reversed()) {
+        for ((position, char) in types.withIndex().reversed()) {
             val start = input.readerIndex()
             when (char) {
                 'W' -> {
@@ -333,8 +466,18 @@ public class RecordingPrivacyFilter internal constructor(
                     copy(start)
                 }
                 else -> {
-                    buffer.g4()
-                    copy(start)
+                    val value = buffer.g4()
+                    if (rule != null && rule.index == position) {
+                        val replaced =
+                            when (rule.action) {
+                                AccountVars.ScriptArgument.ZERO -> 0
+                                AccountVars.ScriptArgument.CLOCK -> clock(value)
+                            }
+                        if (replaced != value) changed = true
+                        output.p4(replaced)
+                    } else {
+                        copy(start)
+                    }
                 }
             }
         }
@@ -425,6 +568,56 @@ public class RecordingPrivacyFilter internal constructor(
             } catch (_: Exception) {
                 failed = true
             }
+        }
+    }
+
+    /** Follows which NPCs are pets, and where their types and animations are in the payload being decoded. */
+    private inner class NpcListener : NpcInfoPrivacyListener {
+        private val petIndices = mutableSetOf<Int>()
+        private var edits = mutableListOf<NpcEdit>()
+        var failed: Boolean = false
+            private set
+
+        fun begin() {
+            edits = mutableListOf()
+            failed = false
+        }
+
+        fun end(): List<NpcEdit> = edits
+
+        private fun isPet(id: Int): Boolean = pets.value?.isPet(id) ?: false
+
+        override fun type(
+            npcIndex: Int,
+            id: Int,
+            bitOffset: Int,
+            bitCount: Int,
+        ) {
+            if (!isPet(id)) {
+                petIndices -= npcIndex
+                return
+            }
+            petIndices += npcIndex
+            if (PetTypes.PLACEHOLDER >= 1 shl bitCount) {
+                failed = true
+                return
+            }
+            edits += NpcEdit.Bits(bitOffset, bitCount, PetTypes.PLACEHOLDER)
+        }
+
+        override fun extendedId(
+            npcIndex: Int,
+            kind: NpcPrivacyIdKind,
+            id: Int,
+            offset: Int,
+            field: String,
+        ) {
+            if (kind == NpcPrivacyIdKind.TRANSFORMATION && isPet(id)) petIndices += npcIndex
+            if (npcIndex !in petIndices) return
+            val replacement = if (kind == NpcPrivacyIdKind.TRANSFORMATION) PetTypes.PLACEHOLDER else NO_ID
+            val output = Unpooled.buffer(2).toJagByteBuf()
+            PrivacyLayout.write(output, field, replacement)
+            edits += NpcEdit.Bytes(offset, output.buffer.toByteArray())
         }
     }
 
@@ -536,10 +729,43 @@ public class RecordingPrivacyFilter internal constructor(
         val bytes: ByteArray,
     )
 
+    private sealed interface NpcEdit {
+        fun apply(payload: ByteArray)
+
+        class Bytes(
+            val offset: Int,
+            val bytes: ByteArray,
+        ) : NpcEdit {
+            override fun apply(payload: ByteArray) {
+                bytes.copyInto(payload, offset)
+            }
+        }
+
+        /** [count] bits from [bitOffset], most significant bit first, as bit buffers write them. */
+        class Bits(
+            val bitOffset: Int,
+            val count: Int,
+            val value: Int,
+        ) : NpcEdit {
+            override fun apply(payload: ByteArray) {
+                for (i in 0..<count) {
+                    val bit = (value ushr (count - 1 - i)) and 1
+                    val position = bitOffset + i
+                    val mask = 0x80 ushr (position and 7)
+                    val byte = payload[position ushr 3].toInt()
+                    payload[position ushr 3] = (if (bit == 1) byte or mask else byte and mask.inv()).toByte()
+                }
+            }
+        }
+    }
+
     internal companion object {
         private val logger = InlineLogger()
         private const val REDACTED = "[redacted]"
         private const val MAX_PADDING_SPACES = 64
+
+        /** -1 as an unsigned 2-byte id: no animation. */
+        private const val NO_ID = 0xFFFF
 
         /** The settings that filter packets; the account hash setting only changes the header. */
         private val PACKET_SETTINGS =
@@ -607,12 +833,21 @@ public class RecordingPrivacyFilter internal constructor(
                 Setting.PRIVACY_BOSS_PROGRESS to
                     Regex(
                         "kill ?count|\\bcount is\\b|fight duration|challenge duration|personal best|" +
-                            "combat (?:achievement|task)|\\bduration\\b.*\\d:\\d\\d|\\btime\\b.*\\d:\\d\\d",
+                            "combat (?:achievement|task)|\\bduration\\b.*\\d:\\d\\d|\\btime\\b.*\\d:\\d\\d|" +
+                            // Slayer: points, the task streak and the task being assigned or counted down.
+                            "slayer (?:reward )?points?|tasks? in a row|assigned to kill|more to go|" +
+                            // A combat achievement failed: it shows which tasks are not done yet.
+                            "@ach_comp@",
+                        RegexOption.IGNORE_CASE,
+                    ),
+                Setting.PRIVACY_PETS to
+                    Regex(
+                        "funny feeling|sneaking into your backpack",
                         RegexOption.IGNORE_CASE,
                     ),
                 Setting.PRIVACY_PETS_COLLECTION to
                     Regex(
-                        "funny feeling|sneaking into your backpack|collection log",
+                        "collection log",
                         RegexOption.IGNORE_CASE,
                     ),
                 Setting.PRIVACY_QUESTS to

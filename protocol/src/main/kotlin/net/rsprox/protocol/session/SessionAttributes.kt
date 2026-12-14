@@ -2,6 +2,7 @@ package net.rsprox.protocol.session
 
 import net.rsprox.protocol.common.CoordGrid
 import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoDecoder
+import net.rsprox.protocol.game.outgoing.model.info.npcinfo.NpcInfoPrivacyListener
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoPrivacyListener
 import net.rsprox.protocol.game.outgoing.model.info.playerinfo.PlayerInfoV2Decoder
 import net.rsprox.protocol.game.outgoing.model.info.worldentityinfo.WorldEntityInfoDecoder
@@ -18,6 +19,9 @@ private var Session.bytesConsumedInPacketGroup: Int? by attribute()
 
 /** Told where names and chat sit in player info payloads decoded in this session; see [PlayerInfoPrivacyListener]. */
 public var Session.playerInfoPrivacyListener: PlayerInfoPrivacyListener? by attribute()
+
+/** Told where NPC types and animations sit in NPC info payloads decoded in this session; see [NpcInfoPrivacyListener]. */
+public var Session.npcInfoPrivacyListener: NpcInfoPrivacyListener? by attribute()
 
 public fun Session.getReflectionChecks(): MutableMap<Int, List<ReflectionCheck>> {
     val existingChecks = this.reflectionCheckMap
